@@ -2,6 +2,23 @@
 
 All notable changes to this package will be documented in this file.
 
+## 0.8.0
+
+### Added
+
+- `parseUblInvoiceDocument(xml)`: the whole Invoice, every element, attribute and text the XML holds, in
+  the shape `buildUblInvoice` writes. The summary (`InvoiceParser.parse`) reads a chosen set of fields;
+  anything else (issue time, invoice period, order, despatch and contract references, delivery, payment
+  terms, the signature) was unreadable through the package. Elements GİB's UBL-TR 1.2.1 schema lets repeat
+  are arrays always, from a list generated from the schema (`src/ubl-schema.ts`,
+  `scripts/generate-ubl-schema.mjs`).
+- The summary reads the issue time: `issueTime`, `cbc:IssueTime` as written, `''` when absent.
+- `UblParseError` has the reason `not-invoice`, for a document whose root is not a UBL Invoice.
+
+### Changed
+
+- `toUblXml` takes a parsed document as well as a built one.
+
 ## 0.7.1
 
 ### Added

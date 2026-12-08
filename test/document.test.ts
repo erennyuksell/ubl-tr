@@ -256,6 +256,86 @@ describe('parseUblInvoiceDocument', () => {
   });
 });
 
+describe('parseUblInvoiceDocument with unusual and hostile input', () => {
+  const invoice = (body: string) =>
+    `<Invoice xmlns="${NS.inv}" xmlns:cac="${NS.cac}" xmlns:cbc="${NS.cbc}" xmlns:ext="${NS.ext}">${body}</Invoice>`;
+  const DSIG = 'http://www.w3.org/2000/09/xmldsig#';
+
+  it('names a signature that declares its own default namespace as written, and writes it back so', () => {
+    const xml = invoice(
+      `<ext:UBLExtensions><ext:UBLExtension><ext:ExtensionContent>` +
+        `<Signature xmlns="${DSIG}" Id="S1"><SignedInfo><Reference URI=""/></SignedInfo></Signature>` +
+        `</ext:ExtensionContent></ext:UBLExtension></ext:UBLExtensions><cbc:ID>1</cbc:ID>`,
+    );
+    const document = parseUblInvoiceDocument(xml);
+    const content = (
+      (document.UBLExtensions as UblParsedElement).UBLExtension as UblParsedElement[]
+    )[0]!.ExtensionContent as UblParsedElement;
+    const signature = content.Signature as UblParsedElement;
+    expect(signature.$attributes).toEqual({ xmlns: DSIG, Id: 'S1' });
+    const written = toUblXml(document, { pretty: false });
+    expect(written).toContain(`<Signature xmlns="${DSIG}" Id="S1"><SignedInfo><Reference URI=""`);
+    expect(written).not.toContain('cac:Signature');
+    expect(written).not.toContain('cbc:SignedInfo');
+    expect(parseUblInvoiceDocument(written).UBLExtensions).toEqual(document.UBLExtensions);
+  });
+
+  it('keeps an empty aggregate an element, written back as cac', () => {
+    const xml = invoice(
+      '<cac:AccountingSupplierParty><cac:Party><cac:Contact/><cac:PhysicalLocation/></cac:Party></cac:AccountingSupplierParty>',
+    );
+    const document = parseUblInvoiceDocument(xml);
+    const party = (document.AccountingSupplierParty as UblParsedElement).Party as UblParsedElement;
+    expect(party.Contact).toEqual({});
+    const written = toUblXml(document, { pretty: false });
+    expect(written).toContain('<cac:Contact></cac:Contact>');
+    expect(written).toContain('<cac:PhysicalLocation></cac:PhysicalLocation>');
+    expect(parseUblInvoiceDocument(written).AccountingSupplierParty).toEqual(
+      document.AccountingSupplierParty,
+    );
+  });
+
+  it('keeps an element named __proto__ as data, never as the object prototype', () => {
+    const document = parseUblInvoiceDocument(
+      invoice('<cbc:ID>1</cbc:ID><cac:__proto__><cbc:ID>2</cbc:ID></cac:__proto__>'),
+    );
+    expect(Object.getPrototypeOf(document)).toBe(Object.prototype);
+    expect(Object.prototype.hasOwnProperty.call(document, '__proto__')).toBe(true);
+    expect(({} as Record<string, unknown>).ID).toBeUndefined();
+    expect(document.ID).toBe('1');
+  });
+
+  it('refuses an Invoice root outside the UBL Invoice namespace', () => {
+    for (const xml of ['<Invoice><ID>1</ID></Invoice>', '<Invoice xmlns="urn:example:other"/>']) {
+      try {
+        parseUblInvoiceDocument(xml);
+        expect.unreachable();
+      } catch (error) {
+        expect((error as UblParseError).reason).toBe('not-invoice');
+      }
+    }
+  });
+
+  it('refuses nesting deeper than the XML parser allows, and reads a wide document in linear time', () => {
+    const deep = invoice(
+      `<ext:UBLExtensions><ext:UBLExtension><ext:ExtensionContent>${'<a>'.repeat(5000)}x${'</a>'.repeat(5000)}` +
+        `</ext:ExtensionContent></ext:UBLExtension></ext:UBLExtensions>`,
+    );
+    expect(() => parseUblInvoiceDocument(deep)).toThrow(/nested/i);
+    const timed = (count: number) => {
+      const xml = invoice('<cbc:Note>a</cbc:Note>'.repeat(count));
+      const start = performance.now();
+      expect(parseUblInvoiceDocument(xml).Note).toHaveLength(count);
+      return performance.now() - start;
+    };
+    timed(5_000);
+    const small = timed(10_000);
+    const large = timed(40_000);
+    // Four times the input may take about four times as long; a quadratic reader would take sixteen.
+    expect(large).toBeLessThan(Math.max(small, 5) * 10);
+  });
+});
+
 describe('InvoiceParser issue time', () => {
   it('gives cbc:IssueTime as written, empty when absent', () => {
     expect(new InvoiceParser().parse(SIGNED).issueTime).toBe('14:37:12.250+03:00');

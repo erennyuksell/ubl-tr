@@ -465,3 +465,6 @@ export const UBL_REPEATING_CHILDREN: Readonly<Record<string, readonly string[]>>
   TransportMeansType: ['RegistrationNationality', 'MeasurementDimension'],
   UBLExtensionsType: ['UBLExtension'],
 };
+
+/** Names that are both an aggregate and a basic element (`cac:Location`, `cbc:Location`). */
+export const UBL_SHARED_NAMES: ReadonlySet<string> = new Set(['Location']);

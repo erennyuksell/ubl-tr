@@ -5,10 +5,14 @@ import { UBL_AGGREGATE_TYPES, UBL_REPEATING_CHILDREN } from './ubl-schema';
 /** A DOCTYPE or ENTITY declaration anywhere in the document (case-insensitive, whitespace allowed after `<!`). */
 export const XML_DECLARATION = /<!\s*(?:DOCTYPE|ENTITY)\b/i;
 
+const INVOICE_NAMESPACE = 'urn:oasis:names:specification:ubl:schema:xsd:Invoice-2';
+const AGGREGATE_NAMESPACE =
+  'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2';
+
 /** The namespaces whose elements are written by their local name, as the builder writes them. */
-const UBL_NAMESPACES = new Set([
-  'urn:oasis:names:specification:ubl:schema:xsd:Invoice-2',
-  'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2',
+export const UBL_NAMESPACES: ReadonlySet<string> = new Set([
+  INVOICE_NAMESPACE,
+  AGGREGATE_NAMESPACE,
   'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2',
   'urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2',
 ]);
@@ -77,11 +81,27 @@ function scopeOf(node: RawNode, parent: ReadonlyMap<string, string>): Map<string
   return scope;
 }
 
+/** The namespace an element's name is in, by its prefix and the declarations in scope. */
+function namespaceOf(qualified: string, scope: ReadonlyMap<string, string>): string | undefined {
+  return scope.get(splitName(qualified).prefix);
+}
+
 /** A UBL element by its local name; any other (a signature's `ds:`, `xades:`) by its name as written. */
 function nameOf(qualified: string, scope: ReadonlyMap<string, string>): string {
-  const { prefix, local } = splitName(qualified);
-  const namespace = scope.get(prefix);
-  return namespace !== undefined && UBL_NAMESPACES.has(namespace) ? local : qualified;
+  const namespace = namespaceOf(qualified, scope);
+  return namespace !== undefined && UBL_NAMESPACES.has(namespace)
+    ? splitName(qualified).local
+    : qualified;
+}
+
+/** Sets a key as the object's own, so a `__proto__` element is data, not the object's prototype. */
+function setOwn(target: object, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
 }
 
 function attributesOf(node: RawNode): Record<string, string> | undefined {
@@ -100,13 +120,23 @@ function childKeys(node: RawNode): string[] {
   return Object.keys(node).filter((key) => key !== '#text' && !key.startsWith('@_'));
 }
 
-function convert(raw: unknown, name: string, scope: ReadonlyMap<string, string>): UblParsedValue {
-  // An element with neither attributes nor children comes as its text.
-  if (!isRawNode(raw)) return raw === undefined || raw === null ? '' : String(raw);
+function convert(
+  raw: unknown,
+  name: string,
+  scope: ReadonlyMap<string, string>,
+  aggregate: boolean,
+): UblParsedValue {
+  // A basic element with neither attributes nor children comes as its text.
+  if (!isRawNode(raw)) {
+    const text = raw === undefined || raw === null ? '' : String(raw);
+    if (!aggregate) return text;
+    // An aggregate stays an element even when empty (`<cac:Contact/>`), so it is written back as `cac`.
+    return text.trim() ? { $value: text } : {};
+  }
   const ownScope = scopeOf(raw, scope);
   const attributes = attributesOf(raw);
   const keys = childKeys(raw);
-  if (keys.length === 0) {
+  if (keys.length === 0 && !aggregate) {
     return attributes ? { $value: textOf(raw), $attributes: attributes } : textOf(raw);
   }
 
@@ -117,12 +147,22 @@ function convert(raw: unknown, name: string, scope: ReadonlyMap<string, string>)
   // Formatting between elements is not text; anything else beside them is kept.
   const text = textOf(raw);
   if (text.trim()) element.$value = text;
+  // Each child is named in its own scope: `<Signature xmlns="...xmldsig#">` declares the namespace it is in.
+  const children = new Map<string, UblParsedValue[]>();
   for (const key of keys) {
-    const childName = nameOf(key, ownScope);
-    const items = (raw[key] as unknown[]).map((item) => convert(item, childName, ownScope));
+    for (const item of raw[key] as unknown[]) {
+      const itemScope = isRawNode(item) ? scopeOf(item, ownScope) : ownScope;
+      const childName = nameOf(key, itemScope);
+      const isAggregate = namespaceOf(key, itemScope) === AGGREGATE_NAMESPACE;
+      const items = children.get(childName) ?? [];
+      items.push(convert(item, childName, ownScope, isAggregate));
+      children.set(childName, items);
+    }
+  }
+  for (const [childName, items] of children) {
     // A repeating element is an array always. One the schema does not know (inside an extension) is an array
     // when it occurs more than once; so is a single-valued one a document repeats anyway, nothing is dropped.
-    element[childName] = repeating.has(childName) || items.length > 1 ? items : items[0];
+    setOwn(element, childName, repeating.has(childName) || items.length > 1 ? items : items[0]);
   }
   return element;
 }
@@ -142,10 +182,14 @@ export function parseUblInvoiceDocument(xmlContent: string): UblParsedInvoice {
   const rootKey = childKeys(parsed).find((key) => !key.startsWith('?'));
   const rootRaw = rootKey ? (parsed[rootKey] as unknown[])[0] : undefined;
   const rootScope = isRawNode(rootRaw) ? scopeOf(rootRaw, new Map()) : new Map<string, string>();
-  if (!rootKey || nameOf(rootKey, rootScope) !== 'Invoice') {
+  // The root is UBL's Invoice in its namespace; an `<Invoice>` without it is some other document.
+  if (
+    !rootKey ||
+    namespaceOf(rootKey, rootScope) !== INVOICE_NAMESPACE ||
+    nameOf(rootKey, rootScope) !== 'Invoice'
+  ) {
     throw new UblParseError('not-invoice', 'The document is not a UBL Invoice.');
   }
-  const invoice = convert(rootRaw, 'Invoice', new Map());
-  // A childless Invoice comes as its text, or as text and attributes: both fit an element without fields.
-  return typeof invoice === 'string' ? {} : (invoice as UblParsedElement);
+  const invoice = convert(rootRaw, 'Invoice', new Map(), true);
+  return invoice as UblParsedElement;
 }

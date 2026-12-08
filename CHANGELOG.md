@@ -17,7 +17,9 @@ All notable changes to this package will be documented in this file.
 
 ### Changed
 
-- `toUblXml` takes a parsed document as well as a built one.
+- `toUblXml` takes a parsed document as well as a built one. It picks `cac` or `cbc` by the schema (an empty
+  aggregate stays `cac`), and keeps the names inside an element that declares a non-UBL default namespace
+  (`<Signature xmlns="http://www.w3.org/2000/09/xmldsig#">`) as written.
 
 ## 0.7.1
 

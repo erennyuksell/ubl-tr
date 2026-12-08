@@ -1,4 +1,5 @@
 import { XMLBuilder } from 'fast-xml-parser';
+import type { UblParsedInvoice } from './document';
 import type { UblInvoiceDocument, UblValue, UblXmlOptions } from './types';
 
 const DEFAULT_NAMESPACES: Record<string, string> = {
@@ -58,7 +59,11 @@ function normalizeForXml(value: UblValue | Record<string, string> | undefined): 
   return normalized;
 }
 
-export function toUblXml(document: UblInvoiceDocument, options: UblXmlOptions = {}): string {
+/** Writes a built (`buildUblInvoice`) or a parsed (`parseUblInvoiceDocument`) Invoice as XML. */
+export function toUblXml(
+  document: UblInvoiceDocument | UblParsedInvoice,
+  options: UblXmlOptions = {},
+): string {
   const rootName = options.rootName ?? 'Invoice';
   const namespaces = {
     ...DEFAULT_NAMESPACES,
@@ -72,7 +77,7 @@ export function toUblXml(document: UblInvoiceDocument, options: UblXmlOptions = 
     suppressEmptyNode: false,
   });
 
-  const normalizedDocument = normalizeForXml(document);
+  const normalizedDocument = normalizeForXml(document as UblValue);
   const rootAttributes = Object.fromEntries(
     Object.entries(namespaces).map(([key, value]) => [`@_${key}`, value]),
   );

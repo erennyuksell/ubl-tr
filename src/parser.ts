@@ -1,9 +1,7 @@
 import { XMLParser } from 'fast-xml-parser';
 import { fromMinor, sumInMinor } from './money';
 import { UblParseError } from './errors';
-
-/** A DOCTYPE or ENTITY declaration anywhere in the document (case-insensitive, whitespace allowed after `<!`). */
-const DECLARATION = /<!\s*(?:DOCTYPE|ENTITY)\b/i;
+import { XML_DECLARATION } from './document';
 
 interface ParsedXmlNode {
   [key: string]: unknown;
@@ -61,6 +59,11 @@ export interface InvoiceExtractedData {
   id: string;
   uuid: string;
   issueDate: string;
+  /**
+   * cbc:IssueTime as written (`HH:mm:ss`, perhaps with fractions of a second and a zone), '' when absent. Without a
+   * zone it is the issuer's local time, Turkey's for a GİB invoice.
+   */
+  issueTime: string;
   invoiceTypeCode: string;
   profileId: string;
   currency: string;
@@ -239,9 +242,12 @@ export class InvoiceParser {
     });
   }
 
-  /** @throws UblParseError when the document declares a DOCTYPE or an ENTITY. */
+  /**
+   * The fields most readers need, as plain values. Everything else the XML holds is in `parseUblInvoiceDocument`.
+   * @throws UblParseError when the document declares a DOCTYPE or an ENTITY.
+   */
   public parse(xmlContent: string): InvoiceExtractedData {
-    if (DECLARATION.test(xmlContent)) {
+    if (XML_DECLARATION.test(xmlContent)) {
       throw new UblParseError(
         'doctype-not-allowed',
         'XML documents with a DOCTYPE or ENTITY declaration are not parsed.',
@@ -254,6 +260,7 @@ export class InvoiceParser {
       id: safeGetStr(child(root, 'ID')),
       uuid: safeGetStr(child(root, 'UUID')),
       issueDate: safeGetStr(child(root, 'IssueDate')),
+      issueTime: safeGetStr(child(root, 'IssueTime')),
       invoiceTypeCode: safeGetStr(child(root, 'InvoiceTypeCode')),
       profileId: safeGetStr(child(root, 'ProfileID')),
       currency: safeGetStr(child(root, 'DocumentCurrencyCode')),

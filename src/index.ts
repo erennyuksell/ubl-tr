@@ -7,7 +7,16 @@ export { calculateInvoice } from './calc';
 export { allocateAmount, splitVatInclusive } from './allocate';
 export type { UblVatInclusiveSplit } from './allocate';
 export { InvoiceParser } from './parser';
+export { parseUblInvoiceDocument } from './document';
+export type {
+  UblParsedInvoice,
+  UblParsedElement,
+  UblParsedValue,
+  UblParsedBasic,
+  UblParsedText,
+} from './document';
 export { UblParseError } from './errors';
+export type { UblParseErrorReason } from './errors';
 export {
   isValidVkn,
   isValidTckn,

@@ -1,4 +1,6 @@
 import { XMLBuilder } from 'fast-xml-parser';
+import { UBL_NAMESPACES, type UblParsedInvoice } from './document';
+import { UBL_AGGREGATE_TYPES, UBL_SHARED_NAMES } from './ubl-schema';
 import type { UblInvoiceDocument, UblValue, UblXmlOptions } from './types';
 
 const DEFAULT_NAMESPACES: Record<string, string> = {
@@ -18,20 +20,36 @@ const EXTENSION_ELEMENTS = new Set(['UBLExtensions', 'UBLExtension', 'ExtensionC
 /**
  * The element's qualified name. UBL puts every element in one of two namespaces by its kind: an aggregate
  * (an element with child elements) is `cac`, a basic component (text, an amount, a code, with or without
- * attributes) is `cbc`. The document object says which is which: a child object without `$value` holds
- * elements, anything else holds text. A name that already has a prefix is kept.
+ * attributes) is `cbc`. The schema says which is which; for a name it uses both ways (`Location`) the document
+ * object does: a child object without `$value` holds elements, anything else holds text. A name that already has a
+ * prefix is kept.
  */
 function qualifiedName(name: string, value: unknown): string {
   if (name.includes(':')) return name;
   if (EXTENSION_ELEMENTS.has(name)) return `ext:${name}`;
   const sample = Array.isArray(value) ? value[0] : value;
-  const isAggregate = isRecord(sample) && !Object.prototype.hasOwnProperty.call(sample, '$value');
+  const byShape = isRecord(sample) && !Object.prototype.hasOwnProperty.call(sample, '$value');
+  const isAggregate = name in UBL_AGGREGATE_TYPES && !UBL_SHARED_NAMES.has(name) ? true : byShape;
   return `${isAggregate ? 'cac' : 'cbc'}:${name}`;
 }
 
-function normalizeForXml(value: UblValue | Record<string, string> | undefined): unknown {
+/**
+ * Whether the element's names stay as written: inside an element that declares a default namespace other than
+ * UBL's (`<Signature xmlns="http://www.w3.org/2000/09/xmldsig#">`) a bare name is that namespace's, not `cac`/`cbc`.
+ */
+function keepsNames(value: unknown, inherited: boolean): boolean {
+  const sample = Array.isArray(value) ? value[0] : value;
+  const declared =
+    isRecord(sample) && isRecord(sample.$attributes) ? sample.$attributes.xmlns : undefined;
+  return typeof declared === 'string' ? !UBL_NAMESPACES.has(declared) : inherited;
+}
+
+function normalizeForXml(
+  value: UblValue | Record<string, string> | undefined,
+  keepNames = false,
+): unknown {
   if (Array.isArray(value)) {
-    return value.map((item) => normalizeForXml(item));
+    return value.map((item) => normalizeForXml(item, keepNames));
   }
   if (!isRecord(value)) {
     return value;
@@ -52,13 +70,24 @@ function normalizeForXml(value: UblValue | Record<string, string> | undefined): 
 
   for (const [key, child] of Object.entries(value)) {
     if (key === '$value' || key === '$attributes') continue;
-    normalized[qualifiedName(key, child)] = normalizeForXml(child as UblValue);
+    const childKeeps = keepsNames(child, keepNames);
+    const name = childKeeps ? key : qualifiedName(key, child);
+    Object.defineProperty(normalized, name, {
+      value: normalizeForXml(child as UblValue, childKeeps),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
 
   return normalized;
 }
 
-export function toUblXml(document: UblInvoiceDocument, options: UblXmlOptions = {}): string {
+/** Writes a built (`buildUblInvoice`) or a parsed (`parseUblInvoiceDocument`) Invoice as XML. */
+export function toUblXml(
+  document: UblInvoiceDocument | UblParsedInvoice,
+  options: UblXmlOptions = {},
+): string {
   const rootName = options.rootName ?? 'Invoice';
   const namespaces = {
     ...DEFAULT_NAMESPACES,
@@ -72,7 +101,7 @@ export function toUblXml(document: UblInvoiceDocument, options: UblXmlOptions = 
     suppressEmptyNode: false,
   });
 
-  const normalizedDocument = normalizeForXml(document);
+  const normalizedDocument = normalizeForXml(document as UblValue);
   const rootAttributes = Object.fromEntries(
     Object.entries(namespaces).map(([key, value]) => [`@_${key}`, value]),
   );

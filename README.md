@@ -68,7 +68,8 @@ Use `buildUblInvoice` when another adapter or SDK needs to inspect or wrap the U
 - Converts `UblInvoiceInput` into a GIB UBL-TR invoice document object.
 - Serializes UBL-TR document objects into XML.
 - Validates required invoice fields, parties, lines, totals, and tax amounts.
-- Parses existing UBL-TR XML into a simpler typed data shape.
+- Parses existing UBL-TR XML: the whole document, every element, attribute and text
+  (`parseUblInvoiceDocument`), and a summary of the fields most readers need (`InvoiceParser`).
 - Provides common GIB tax/unit constants and TypeScript types.
 - Supports common e-Fatura/e-Arsiv fields, tevkifat, istisna, references, payment, delivery, shipment, and multi-currency metadata.
 
@@ -380,7 +381,8 @@ type UblBuildXmlOptions = UblBuildOptions & UblXmlOptions;
 
 ### `toUblXml(document, options?)`
 
-Serializes a UBL document object into XML.
+Serializes a UBL document object into XML: one `buildUblInvoice` wrote or one
+`parseUblInvoiceDocument` read.
 
 ```ts
 const document = buildUblInvoice(ublInput);
@@ -584,7 +586,8 @@ console.log(parsed.totals.payableAmount);
 
 It extracts:
 
-- Invoice id, UUID, issue date, profile, type, currency.
+- Invoice id, UUID, issue date, issue time (`issueTime`: `cbc:IssueTime` as written, `''` when
+  absent), profile, type, currency.
 - Document notes (`notes`: every `cbc:Note`, in order, empty ones left out).
 - Billing references (`billingReferences`: invoice number, date, document type of each), as a return
   refers to the invoices it returns.
@@ -609,6 +612,35 @@ Use it for:
 - Reading UBL XML downloaded from a provider.
 - Importing or reconciling e-invoices.
 - Smoke-testing generated XML by building and parsing it back.
+
+For any field the summary does not hold, read the whole document with `parseUblInvoiceDocument`.
+
+### `parseUblInvoiceDocument(xml)`
+
+Reads the whole Invoice: every element, attribute and text the XML holds, nothing converted or left
+out, in the shape `buildUblInvoice` writes, so `toUblXml` writes it back.
+
+```ts
+const invoice = parseUblInvoiceDocument(xmlContent);
+
+invoice.IssueTime; // '14:37:12'
+invoice.AccountingCost; // a field the summary does not read
+invoice.TaxTotal[0].TaxSubtotal[0].TaxAmount; // { $value: '200.00', $attributes: { currencyID: 'TRY' } }
+```
+
+- An element of UBL's namespaces is named by its local name (`IssueTime`, not `cbc:IssueTime`),
+  whatever prefix the document uses; any other (the signature's `ds:Signature` inside
+  `UBLExtensions`) by its name as written.
+- A text element is its text as written (`'0015'`, `'200.00'`, `'false'`); with attributes it is
+  `{ $value, $attributes }`. An element with children is an object of them, its attributes (namespace
+  declarations too) under `$attributes`.
+- An element GİB's UBL-TR 1.2.1 schema lets repeat is always an array, even with one item
+  (`Note`, `TaxTotal`, `PartyIdentification`, `InvoiceLine`); any other is a value. The list is
+  generated from the schema (`scripts/generate-ubl-schema.mjs`). Inside an extension, where the
+  schema allows anything, an element is an array when it occurs more than once.
+
+It refuses what `InvoiceParser` refuses, and a document whose root is not a UBL Invoice
+(`UblParseError`, `reason: 'not-invoice'`).
 
 ## Main Types
 
